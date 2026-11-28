@@ -1,5 +1,6 @@
 #include "record_lock_descriptors.h"
 #include "record_lock_duplicate.h"
+#include "record_lock_wait.h"
 #include "internal.h"
 #include <bcrypt.h>
 #include <cstdlib>
@@ -249,38 +250,69 @@ DescriptorGuard::~DescriptorGuard() {
 
 int DescriptorFcntl(int descriptor, int command, void* user_flock) {
   const int saved_errno = errno;
-  DescriptorGuard guard;
-  int private_error = DrainPrivateReservations();
-  if (private_error) return errno = private_error, -1;
-  HANDLE file = gesher::HandleFromFd(descriptor);
-  if (file == INVALID_HANDLE_VALUE) return errno = EBADF, -1;
+  const bool blocking = command == 7 || command == 38;
+  const int base_command = command == 7 ? 6 : command == 38 ? 37 : command;
   PreparedOperation prepared{};
-  int error = PrepareOperation(file, command, user_flock, &prepared);
-  if (!error) error = Initialize();
-  if (!error) error = CloseCommitted();  // Retry only private anchors whose references were already unpublished.
-  RegistryState* state = nullptr;
-  if (!error) error = local->registry.Begin(&state);
-  if (error) return errno = error, -1;
-  Pruned pruned{};
-  PruneDeadOwners(state, &pruned);
-  bool changed = pruned.references || pruned.process_locks || pruned.description_locks || pruned.waits;
-  changed |= Collect(state, prepared.file);
-  Owner owner{Ownership::kProcess, local->process.pid, local->process.created};
-  Anchor* allocated = nullptr;
-  if (prepared.ofd) error = Description(state, file, prepared.file, !prepared.query && prepared.input.type != 2,
-                                       &owner, &allocated);
-  bool mutated = false;
-  if (!error) error = ApplyOperation(state, owner, prepared, &mutated);
-  if (!error && (changed || mutated || allocated)) error = local->registry.Commit();
-  if (error) {
-    CancelPending();
-    if (allocated) {
-      allocated->close_after_commit = true;
-      int cleanup = ClosePrivate(allocated);
-      if (cleanup) error = cleanup;
+  Owner owner{};
+  HANDLE pinned_handle = nullptr;
+  bool wait_required = false;
+  int error = 0;
+  {
+    DescriptorGuard guard;
+    int private_error = DrainPrivateReservations();
+    if (private_error) return errno = private_error, -1;
+    HANDLE file = gesher::HandleFromFd(descriptor);
+    if (file == INVALID_HANDLE_VALUE) return errno = EBADF, -1;
+    error = PrepareOperation(file, base_command, user_flock, &prepared);
+    if (!error) error = Initialize();
+    if (!error) error = CloseCommitted();  // Retry only private anchors whose references were already unpublished.
+    RegistryState* state = nullptr;
+    if (!error) error = local->registry.Begin(&state);
+    if (error) return errno = error, -1;
+    Pruned pruned{};
+    PruneDeadOwners(state, &pruned);
+    bool changed = pruned.references || pruned.process_locks || pruned.description_locks || pruned.waits;
+    changed |= Collect(state, prepared.file);
+    owner = {Ownership::kProcess, local->process.pid, local->process.created};
+    Anchor* allocated = nullptr;
+    if (prepared.ofd) error = Description(state, file, prepared.file, !prepared.query && prepared.input.type != 2,
+                                         &owner, &allocated);
+    bool mutated = false;
+    if (!error) error = ApplyOperation(state, owner, prepared, &mutated);
+    if (blocking && error == EAGAIN) {
+      if (!DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(), &pinned_handle,
+                           0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        error = WinError();
+      } else {
+        error = (changed || allocated) ? local->registry.Commit() : 0;
+        if (!error) error = CloseCommitted();
+        if (!error) wait_required = true;
+        else {
+          CloseHandle(pinned_handle);
+          pinned_handle = nullptr;
+        }
+      }
+    } else if (!error && (changed || mutated || allocated)) {
+      error = local->registry.Commit();
     }
-  } else error = CloseCommitted();
-  local->registry.Unlock();
+    if (error) {
+      CancelPending();
+      if (allocated) {
+        allocated->close_after_commit = true;
+        int cleanup = ClosePrivate(allocated);
+        if (cleanup) error = cleanup;
+      }
+    } else if (!wait_required) {
+      error = CloseCommitted();
+    }
+    local->registry.Unlock();
+  }
+  if (wait_required) {
+    Registry wait_registry;
+    error = wait_registry.Open();
+    if (!error) error = WaitRecordLock(wait_registry, prepared, owner);
+    CloseHandle(pinned_handle);
+  }
   if (error) return errno = error, -1;
   errno = saved_errno;
   return 0;

@@ -164,4 +164,62 @@ int WaitProcessLock(Registry& registry, const PreparedOperation& prepared, HANDL
   }
   return error;
 }
+
+int WaitRecordLock(Registry& registry, const PreparedOperation& prepared, const Owner& owner) {
+  if (prepared.query || prepared.input.type < 0 || prepared.input.type > 1) return EINVAL;
+  if (static_cast<unsigned>(owner.kind) > 1 || (owner.low == 0 && owner.high == 0) ||
+      prepared.ofd != (owner.kind == Ownership::kDescription) ||
+      (!prepared.ofd && (owner.low == 0 || owner.low > INT32_MAX || owner.high == 0))) return EINVAL;
+  WaitingRequest request{};
+  int error = CurrentThreadIdentity(&request.thread);
+  if (error) return error;
+  request.requested = {prepared.file, owner, prepared.range,
+    static_cast<Kind>(prepared.input.type), prepared.ofd ? -1 : static_cast<int32_t>(owner.low)};
+  if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&request.token_low),
+                                    2 * sizeof(uint64_t), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) return EIO;
+  if (!(request.token_low || request.token_high)) return EIO;
+  PSECURITY_DESCRIPTOR security = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)", SDDL_REVISION_1, &security, nullptr)) return WinError();
+  SECURITY_ATTRIBUTES attributes{sizeof(attributes), security, FALSE};
+  wchar_t name[128]; Name(request, name);
+  Event event;
+  event.value = CreateEventW(&attributes, TRUE, FALSE, name);
+  DWORD create_error = GetLastError();
+  LocalFree(security);
+  if (!event.value) return gesher::ErrnoFromWin32(create_error);
+  if (create_error == ERROR_ALREADY_EXISTS) return EEXIST;
+  bool registered = false;
+  for (;;) {
+    RegistryState* state = nullptr;
+    error = registry.Begin(&state);
+    if (error) break;
+    Pruned pruned{};
+    PruneDeadOwners(state, &pruned);
+    PruneExpiredEvents(state);
+    Remove(state, request);
+    bool acquired = false;
+    if (!FindConflict(state->locks, request.requested)) {
+      error = Replace(&state->locks, request.requested, kRecordCapacity);
+      acquired = !error;
+    } else if (state->wait_count == kWaitCapacity) error = ENOLCK;
+    else state->waits[state->wait_count++] = request;
+    int commit = registry.Commit();
+    if (commit) error = commit;
+    if (!commit) registered = !error && !acquired;
+    if (registered && !ResetEvent(event.value)) error = WinError();
+    registry.Unlock();
+    if (error || acquired) break;
+    DWORD wait = WaitForSingleObject(event.value, kLivenessInterval);
+    if (wait == WAIT_FAILED) { error = WinError(); break; }
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) { error = EIO; break; }
+  }
+  if (registered) {
+    RegistryState* state = nullptr;
+    int cleanup = registry.Begin(&state);
+    if (!cleanup) { Remove(state, request); cleanup = registry.Commit(); registry.Unlock(); }
+    if (cleanup && error == 0) error = cleanup;
+  }
+  return error;
+}
 }  // namespace gesher::record_locks

@@ -662,10 +662,10 @@ int BIONIC_SYSV Fcntl(int fd, int cmd, uint64_t arg) {
     case 5:   // F_GETLK
     case 36:  // F_OFD_GETLK
     case 6:   // F_SETLK
+    case 7:   // F_SETLKW
     case 37:  // F_OFD_SETLK
+    case 38:  // F_OFD_SETLKW
       return fcntl(fd, cmd, reinterpret_cast<struct flock*>(static_cast<uintptr_t>(arg)));
-    case 7: case 38:  // Mandatory waiter/targeted-signal integration remains unfinished.
-      return errno = ENOSYS, -1;
     default:
       return fcntl(fd, cmd, static_cast<int>(arg));
   }

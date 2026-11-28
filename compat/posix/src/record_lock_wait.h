@@ -16,6 +16,12 @@ namespace gesher::record_locks {
 // OFD/query/unlock are excluded. No public EDEADLK semantics are promised.
 int WaitProcessLock(Registry& registry, const PreparedOperation& prepared,
                     HANDLE cancel, DWORD timeout);
+// Blocking acquisition for F_SETLKW (kProcess) and F_OFD_SETLKW (kDescription).
+// registry is already Open() and private to this calling thread; prepared is an
+// immutable snapshot of a pinned regular file handle kept alive by the caller
+// without holding DescriptorGuard. Returns 0 on committed ownership or a Linux
+// errno on failure.
+int WaitRecordLock(Registry& registry, const PreparedOperation& prepared, const Owner& owner);
 // Best-effort post-publication hints under registry mutex. Never modifies
 // registry contents and never changes the committed operation's result.
 void NotifyRecordWaiters(const RegistryState& state);

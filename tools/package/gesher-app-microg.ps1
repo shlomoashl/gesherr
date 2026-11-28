@@ -154,7 +154,7 @@ if ($AutoDownload) {
         $gmsTarget = Join-Path $downloadDir 'com.google.android.gms.apk'
         if (-not (Test-Path $gmsTarget)) {
             Write-Host "Downloading official microG Services (GmsCore)..."
-            Invoke-WebRequest -Uri "https://github.com/microg/GmsCore/releases/download/v0.3.17.252432/com.google.android.gms-252432034.apk" -OutFile $gmsTarget -UseBasicParsing
+            Invoke-WebRequest -Uri "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" -OutFile $gmsTarget -UseBasicParsing
         }
         $GmsCoreApk = $gmsTarget
     }
@@ -162,7 +162,7 @@ if ($AutoDownload) {
         $vendingTarget = Join-Path $downloadDir 'com.android.vending.apk'
         if (-not (Test-Path $vendingTarget)) {
             Write-Host "Downloading official microG Companion..."
-            Invoke-WebRequest -Uri "https://github.com/microg/GmsCore/releases/download/v0.3.17.252432/com.android.vending-84022634.apk" -OutFile $vendingTarget -UseBasicParsing
+            Invoke-WebRequest -Uri "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" -OutFile $vendingTarget -UseBasicParsing
         }
         $CompanionApk = $vendingTarget
     }
@@ -267,7 +267,7 @@ try {
     $passed = @('GmsCoreApk', 'CompanionApk', 'GsfProxyApk' |
         Where-Object { $PSBoundParameters.ContainsKey($_) }).Count
     $stagedRelease = if ($Release) { $Release }
-        elseif ($AutoDownload -and -not $passed) { 'v0.3.17.252432' }
+        elseif ($AutoDownload -and -not $passed) { 'v0.3.18.252432' }
     if ($stagedRelease) {
         Set-Content -LiteralPath $releaseFile -Value $stagedRelease -Encoding ASCII
     } elseif (Test-Path -LiteralPath $releaseFile) {

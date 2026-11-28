@@ -416,7 +416,8 @@ int fcntl(int fd, int cmd, ...) {
   static_assert(offsetof(struct flock, l_start) == 8 && offsetof(struct flock, l_pid) == 24);
   // Win64 integer operands are 32 bits; lock operands retain pointer width.
   // Consume lock pointers before the integer-command varargs path.
-  if (cmd == F_GETLK || cmd == F_SETLK || cmd == F_OFD_GETLK || cmd == F_OFD_SETLK) {
+  if (cmd == F_GETLK || cmd == F_SETLK || cmd == F_SETLKW ||
+      cmd == F_OFD_GETLK || cmd == F_OFD_SETLK || cmd == F_OFD_SETLKW) {
     va_list pointers;
     va_start(pointers, cmd);
     struct flock* argument = va_arg(pointers, struct flock*);
