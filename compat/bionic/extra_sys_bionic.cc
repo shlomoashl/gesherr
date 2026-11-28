@@ -628,8 +628,7 @@ int BIONIC_SYSV Dup3(int oldfd, int newfd, int flags) {
   return dup3(oldfd, newfd, flags);
 }
 int BIONIC_SYSV Flock(int fd, int op) { return flock(fd, op); }
-// lockf shares fcntl's process-owned record locks. The production descriptor
-// path implements nonblocking operations; blocking F_SETLKW is not wired yet.
+// lockf shares fcntl's process-owned record locks.
 int BIONIC_SYSV Lockf(int fd, int cmd, int64_t length) {
   static_assert(sizeof(off_t) == sizeof(length));
   struct flock lock{};
@@ -639,9 +638,9 @@ int BIONIC_SYSV Lockf(int fd, int cmd, int64_t length) {
     case 0:  // F_ULOCK
       lock.l_type = F_UNLCK;
       return fcntl(fd, F_SETLK, &lock);
-    case 1:  // F_LOCK: never report success without acquiring the lock.
-      if (fcntl(fd, F_GETFD, 0) < 0) return -1;
-      return errno = kENOSYS, -1;
+    case 1:  // F_LOCK
+      lock.l_type = F_WRLCK;
+      return fcntl(fd, F_SETLKW, &lock);
     case 2:  // F_TLOCK
       lock.l_type = F_WRLCK;
       return fcntl(fd, F_SETLK, &lock);
